@@ -4,6 +4,7 @@ import { shapeSky, skyResponse, type SkyRuntime } from "./sky";
 
 const reading = (code: number, wind = 5): unknown => ({
   current: { temperature_2m: 6.6, weather_code: code, wind_speed_10m: wind },
+  daily: { sunrise: [1000, 87400], sunset: [33000, 119300] },
 });
 
 describe("shapeSky", () => {
@@ -13,6 +14,10 @@ describe("shapeSky", () => {
       intensity: 0.85,
       label: "rain",
       place: "Chavannes-près-Renens",
+      sun: [
+        [1000, 33000],
+        [87400, 119300],
+      ],
       temp: 7,
       wind: 1,
     });
@@ -32,6 +37,15 @@ describe("shapeSky", () => {
     expect(shapeSky(reading(0, 0))?.wind).toBe(1);
     expect(shapeSky(reading(0, 25))?.wind).toBe(2.25);
     expect(shapeSky(reading(0, 90))?.wind).toBe(3.5);
+  });
+
+  test("leaves out the sun when the days are missing or malformed", () => {
+    const current = { temperature_2m: 5, weather_code: 0 };
+    expect(shapeSky({ current })?.sun).toEqual([]);
+    expect(shapeSky({ current, daily: { sunrise: [5, "x"], sunset: [9, 12] } })?.sun).toEqual([
+      [5, 9],
+    ]);
+    expect(shapeSky({ current, daily: { sunrise: [9], sunset: [5] } })?.sun).toEqual([]);
   });
 
   test("rejects what is not a reading", () => {

@@ -1,10 +1,10 @@
 /*
   The meadow page. The scene itself is drawn by public/meadow/meadow.js; this is the frame around
-  it (the cards that tell the day, the hour rail) and the residents' little windows. Everything
+  it (the cards that tell the day) and the residents' little windows. Everything
   that moves on its own stays behind prefers-reduced-motion.
 */
 
-/* --------------------------------------------------------------------- the journey */
+/* --------------------------------------------------------------------- the scene's frame */
 .mw-host {
   isolation: isolate;
 }
@@ -15,36 +15,7 @@
   translate: -50% 0;
   color: #fffdf7;
   filter: drop-shadow(0 1px 3px rgb(20 30 40 / 0.55));
-  opacity: 0;
-  transition: opacity 0.4s ease;
-}
-.mw-cue[data-on] {
   opacity: 0.95;
-}
-
-.mw-hours {
-  right: 32px;
-  top: 50%;
-  transform: translateY(-50%);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.mw-hours li {
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--color-panel) 80%, transparent);
-  color: var(--color-ink-muted);
-  font-size: 13px;
-  font-weight: 700;
-  text-align: right;
-  transition:
-    background-color 0.3s ease,
-    color 0.3s ease;
-}
-.mw-hours li[data-on] {
-  background: var(--color-sun);
-  color: var(--color-on-sun);
 }
 
 /* --------------------------------------------------------------------- the residents' windows */

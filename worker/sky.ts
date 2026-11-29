@@ -1,6 +1,6 @@
 /**
- * `GET /api/sky`: the weather right now over Chavannes-près-Renens, for the meadow page to draw
- * over its painting. One reading from Open-Meteo's MeteoSwiss model (no key, no visitor data
+ * `GET /api/sky`: the weather right now over Chavannes-près-Renens and the day's sunrise and
+ * sunset there, for the meadow page to draw over its painting. One reading from Open-Meteo's MeteoSwiss model (no key, no visitor data
  * sent), shaped down to what the scene needs and kept at the edge for twenty minutes, so the
  * upstream is asked a few times an hour however many people are watching. When it cannot be
  * read the answer is `204` and the page keeps the painting's own fair afternoon.
@@ -13,7 +13,8 @@ const source =
   "https://api.open-meteo.com/v1/forecast?" +
   `latitude=${String(place.latitude)}&longitude=${String(place.longitude)}` +
   "&models=meteoswiss_icon_ch1&timezone=Europe%2FZurich" +
-  "&current=temperature_2m,weather_code,wind_speed_10m";
+  "&current=temperature_2m,weather_code,wind_speed_10m" +
+  "&daily=sunrise,sunset&forecast_days=2&timeformat=unixtime";
 
 const keptSeconds = 1200;
 
@@ -27,6 +28,8 @@ export interface Sky {
   /** In plain words, for the line under the painting */
   label: string;
   place: string;
+  /** Sunrise and sunset, today and tomorrow, in seconds since the epoch; empty when not read */
+  sun: [rise: number, set: number][];
   /** Degrees Celsius, rounded */
   temp: number;
   /** A multiplier for slant and drift: 1 when still, 3.5 at 40 km/h and above */
@@ -65,6 +68,19 @@ const wmo: Record<number, readonly [SkyScene, string, number]> = {
   99: ["storm", "a thunderstorm with hail", 1],
 };
 
+/** The `daily` block's sunrises and sunsets, paired by day; anything malformed is left out */
+function sunDays(daily: unknown): [number, number][] {
+  if (typeof daily !== "object" || daily === null) return [];
+  const { sunrise, sunset } = daily as Record<string, unknown>;
+  if (!Array.isArray(sunrise) || !Array.isArray(sunset)) return [];
+  const days: [number, number][] = [];
+  sunrise.forEach((rise: unknown, i) => {
+    const set: unknown = sunset[i];
+    if (typeof rise === "number" && typeof set === "number" && rise < set) days.push([rise, set]);
+  });
+  return days;
+}
+
 /** Open-Meteo's answer as the scene wants it, or `undefined` when it is not a reading */
 export function shapeSky(raw: unknown): Sky | undefined {
   if (typeof raw !== "object" || raw === null || !("current" in raw)) return undefined;
@@ -84,6 +100,7 @@ export function shapeSky(raw: unknown): Sky | undefined {
     intensity: entry[2],
     label: entry[1],
     place: place.name,
+    sun: sunDays("daily" in raw ? raw.daily : undefined),
     temp: Math.round(temperature_2m),
     wind: Math.round((1 + 2.5 * Math.min(Math.max(kmh - 10, 0) / 30, 1)) * 100) / 100,
   };

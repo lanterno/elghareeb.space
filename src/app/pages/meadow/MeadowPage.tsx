@@ -3,6 +3,7 @@ import { component$, useSignal, useStyles$, useVisibleTask$ } from "@builder.io/
 import { pageHead } from "~/platform/seo";
 import { ClosingScene, SectionHeading } from "~/platform/ui";
 
+import { hourAt, type SunDay } from "./daylight";
 import styles from "./meadow.css?inline";
 
 import type { JSXOutput } from "@builder.io/qwik";
@@ -18,12 +19,13 @@ interface MeadowScene {
   weather(sky: Sky | null): void;
 }
 
-/** What `GET /api/sky` answers (worker/sky.ts): the weather over Chavannes right now */
+/** What `GET /api/sky` answers (worker/sky.ts): the weather and the sun over Chavannes */
 interface Sky {
   scene: string;
   intensity: number;
   label: string;
   place: string;
+  sun: SunDay[];
   temp: number;
   wind: number;
 }
@@ -36,29 +38,15 @@ declare global {
   }
 }
 
-/** Stops along the scroll: [progress, zoom, focus x, focus y], focus in fractions of the painting */
-const cameraStops = [
-  [0, 1, 0.62, 0.5],
-  [0.14, 1.1, 0.6, 0.45],
-  [0.3, 1.35, 0.84, 0.32],
-  [0.46, 1.22, 0.5, 0.3],
-  [0.62, 1.3, 0.48, 0.82],
-  [0.8, 1.05, 0.62, 0.5],
-  [1, 1, 0.6, 0.5],
-] as const;
+/** `?light=dusk` shows another hour, for looking at one without waiting for it */
+const lights: Record<string, number> = { day: 0, golden: 0.33, dusk: 0.66, night: 1 };
 
-/** [progress, hour]: 0 is the afternoon, 0.33 golden hour, 0.66 dusk, 1 night */
-const hourStops = [
-  [0, 0],
-  [0.28, 0],
-  [0.42, 0.33],
-  [0.6, 0.66],
-  [0.78, 1],
-  [1, 1],
-] as const;
+/** The scene is framed whole, a little right of centre where the house stands */
+const view = { zoom: 1, fx: 0.62, fy: 0.5 };
 
-/** Where each chapter of the journey begins */
-const chapterStarts = [0, 0.1, 0.3, 0.5, 0.7];
+/** How often the sky is read again, and the hour recounted from the last reading */
+const skyEvery = 20 * 60 * 1000;
+const hourEvery = 60 * 1000;
 
 const chapters = [
   {
@@ -141,7 +129,7 @@ const notes = [
   },
   {
     title: "Night from the same pixels",
-    body: "The lit windows were picked out of the afternoon painting by their colour, so they can glow when the scroll brings the night.",
+    body: "The lit windows were picked out of the afternoon painting by their colour, so they can glow when night falls.",
   },
 ];
 
@@ -152,53 +140,33 @@ const wallpapers = [
   { label: "Phone", size: "1290 × 2796", file: "meadow-phone-1290x2796.jpg", mb: "0.7" },
 ];
 
-/** A value between stops, eased so the camera and the light never jerk at a stop */
-function between(stops: readonly (readonly number[])[], p: number, i: number): number {
-  const at = (k: number, j: number): number => stops[k]?.[j] ?? 0;
-  let k = 0;
-  while (k < stops.length - 2 && p > at(k + 1, 0)) k++;
-  const u = Math.min(1, Math.max(0, (p - at(k, 0)) / (at(k + 1, 0) - at(k, 0))));
-  const e = u * u * (3 - 2 * u);
-  return at(k, i) + (at(k + 1, i) - at(k, i)) * e;
-}
-
-/** /meadow/ — a living painting, and a day that passes as you scroll */
+/** /meadow/ — a living painting, under the real sky and at the real hour of where I live */
 export default component$(() => {
   useStyles$(styles);
-  const journey = useSignal<HTMLElement>();
+  const frame = useSignal<HTMLElement>();
   const host = useSignal<HTMLElement>();
   const skyLine = useSignal<HTMLElement>();
 
   // The scene draws itself in the browser, so it starts once the page is on screen
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$((task) => {
-    const section = journey.value;
+    const section = frame.value;
     const stage = host.value;
     if (section === undefined || stage === undefined) return;
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     let scene: MeadowScene | undefined;
     let visible = true;
 
-    const follow = (): void => {
-      const box = section.getBoundingClientRect();
-      const p = Math.min(1, Math.max(0, -box.top / (box.height - innerHeight)));
-      let c = 0;
-      while (c < chapterStarts.length - 1 && p >= (chapterStarts[c + 1] ?? 2)) c++;
-      // Set by hand: a re-render here would take the scene's own nodes out of the host
-      section.querySelectorAll<HTMLElement>("[data-chapter]").forEach((el) => {
-        el.toggleAttribute("data-on", el.dataset["chapter"] === String(c));
-      });
-      if (scene === undefined) return;
-      scene.camera({
-        zoom: between(cameraStops, p, 1),
-        fx: between(cameraStops, p, 2),
-        fy: between(cameraStops, p, 3),
-      });
-      scene.hour(between(hourStops, p, 1));
+    let sun: SunDay[] = [];
+
+    // The hour follows the real day over Chavannes: night there is night here
+    const tellHour = (): void => {
+      const asked = lights[new URLSearchParams(location.search).get("light") ?? ""];
+      scene?.hour(asked ?? hourAt(Date.now() / 1000, sun));
     };
 
     // The real sky over the painting. `?wx=snow` draws another one, for looking at a scene
-    // without waiting for the weather; a failed reading leaves the painting's own afternoon.
+    // without waiting for the weather; a failed reading leaves the painting's own fair day.
     const readSky = async (): Promise<void> => {
       const asked = new URLSearchParams(location.search).get("wx");
       if (asked !== null && skyScenes.includes(asked)) {
@@ -207,6 +175,7 @@ export default component$(() => {
           intensity: 0.85,
           label: asked,
           place: "",
+          sun: [],
           temp: 0,
           wind: 1,
         });
@@ -217,6 +186,9 @@ export default component$(() => {
         if (response.status !== 200) return;
         const read = (await response.json()) as Sky;
         scene?.weather(read);
+        // A reading kept from before the sun was part of it has none
+        sun = Array.isArray(read.sun) ? read.sun : [];
+        tellHour();
         // Set by hand, like the chapters: a re-render would take the scene out of its host
         if (skyLine.value !== undefined) {
           skyLine.value.textContent = `: ${read.label} right now, ${String(read.temp)} °C.`;
@@ -229,7 +201,7 @@ export default component$(() => {
     const start = (): void => {
       if (window.Meadow === undefined) return;
       scene = window.Meadow.mount(stage);
-      follow();
+      scene.camera(view);
       void readSky();
       if (!still && visible) scene.play();
     };
@@ -241,7 +213,8 @@ export default component$(() => {
       else scene.pause();
     });
     watch.observe(section);
-    addEventListener("scroll", follow, { passive: true });
+    const skyTimer = setInterval(() => void readSky(), skyEvery);
+    const hourTimer = setInterval(tellHour, hourEvery);
 
     if (window.Meadow !== undefined) start();
     else {
@@ -252,7 +225,8 @@ export default component$(() => {
     }
 
     task.cleanup(() => {
-      removeEventListener("scroll", follow);
+      clearInterval(skyTimer);
+      clearInterval(hourTimer);
       watch.disconnect();
       scene?.pause();
     });
@@ -260,14 +234,14 @@ export default component$(() => {
 
   return (
     <>
-      {/* The journey: the scene stays on screen while a day goes by, with nothing laid over it */}
+      {/* The scene fills the first screen, with nothing laid over it but the way down */}
       <section
-        ref={journey}
-        aria-label="The meadow, from afternoon to night"
-        class="relative -mt-[76px] h-[640svh] md:-mt-[84px]"
+        ref={frame}
+        aria-label="The meadow, at the hour and in the weather it is in Chavannes-près-Renens"
+        class="relative -mt-[76px] md:-mt-[84px]"
       >
-        <div ref={host} class="mw-host sticky top-0 h-svh w-full overflow-hidden bg-[#7fa857]">
-          <span aria-hidden="true" class="mw-cue absolute z-[2]" data-chapter="0" data-on="">
+        <div ref={host} class="mw-host relative h-svh w-full overflow-hidden bg-[#7fa857]">
+          <span aria-hidden="true" class="mw-cue absolute z-[2]">
             <svg viewBox="0 0 24 24" width="30" height="30">
               <path
                 d="M6 9l6 6 6-6"
@@ -279,21 +253,10 @@ export default component$(() => {
               />
             </svg>
           </span>
-
-          <ol
-            aria-label="Time of day"
-            class="mw-hours absolute z-[2] hidden flex-col gap-3 md:flex"
-          >
-            {chapters.map((c, i) => (
-              <li key={c.hour} data-chapter={String(i + 1)}>
-                {c.hour}
-              </li>
-            ))}
-          </ol>
         </div>
       </section>
 
-      {/* What you just watched, told once the day is over */}
+      {/* What the painting is, and what each part of its day brings */}
       <section aria-labelledby="meadow-title" class="wrap flex flex-col gap-12 pt-24 md:pt-[110px]">
         <div class="flex flex-col gap-5">
           <p class="text-[15px] font-bold text-leaf-ink">A living painting</p>
@@ -310,7 +273,7 @@ export default component$(() => {
           <p class="max-w-[34em] text-[16px] leading-relaxed text-ink-sky">
             The weather over it is the real one over Chavannes-près-Renens, where I live
             <span ref={skyLine}>.</span> When it rains there, the kite comes down and the villagers
-            stay in.
+            stay in. The hour is real too: the lamps come on here when the sun sets there.
           </p>
         </div>
         <ol class="grid gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-4">
@@ -406,7 +369,7 @@ export default component$(() => {
       </section>
 
       <ClosingScene
-        eyebrow="Thanks for staying till dark"
+        eyebrow="Thanks for stopping by"
         title="Like the meadow?"
         body="Tell me what you would add to it, or what you are building."
       />
@@ -498,6 +461,6 @@ const Portrait = ({ id }: { id: string }): JSXOutput => {
 export const head: DocumentHead = pageHead({
   title: "The Meadow",
   description:
-    "A living painting drawn in code: a walking house, a rocket ship, a dragon and a steam train in an alpine meadow, looping every sixty seconds from afternoon to night.",
+    "A living painting drawn in code: a walking house, a rocket ship, a dragon and a steam train in an alpine meadow, looping every sixty seconds under the real sky and hour of where I live.",
   path: "/meadow/",
 });
