@@ -9,9 +9,12 @@ import styles from "./meadow.css?inline";
 import type { JSXOutput } from "@builder.io/qwik";
 import type { DocumentHead } from "@builder.io/qwik-city";
 
-/** The scene's own script (public/meadow/meadow.js) puts this on `window` */
+/**
+ * The scene, as public/meadow/meadow.js hands it back. It is drawn by marsam, a small engine of
+ * mine in Rust on wgpu, compiled to WebAssembly; `just export-site` in that project fills
+ * public/meadow/ and restamps the address below.
+ */
 interface MeadowScene {
-  mount(host: HTMLElement): MeadowScene;
   play(): void;
   pause(): void;
   camera(view: { zoom: number; fx: number; fy: number }): void;
@@ -32,11 +35,12 @@ interface Sky {
 
 const skyScenes = ["clear", "cloudy", "rain", "storm", "snow", "fog"];
 
-declare global {
-  interface Window {
-    Meadow?: MeadowScene;
-  }
+interface MeadowModule {
+  mount(host: HTMLElement): Promise<MeadowScene>;
 }
+
+/** Stamped with the build it points at, so a new build is never served from an old cache */
+const sceneModule = "/meadow/meadow.js?v=2c87e321ae";
 
 /** `?light=dusk` shows another hour, for looking at one without waiting for it */
 const lights: Record<string, number> = { day: 0, golden: 0.33, dusk: 0.66, night: 1 };
@@ -198,10 +202,19 @@ export default component$(() => {
       }
     };
 
-    const start = (): void => {
-      if (window.Meadow === undefined) return;
-      scene = window.Meadow.mount(stage);
+    // Without WebGL or WebAssembly the engine cannot start; the painting behind it stays as a still
+    let gone = false;
+    const start = async (): Promise<void> => {
+      try {
+        const engine = (await import(/* @vite-ignore */ sceneModule)) as MeadowModule;
+        const mounted = await engine.mount(stage);
+        if (gone) return;
+        scene = mounted;
+      } catch {
+        return;
+      }
       scene.camera(view);
+      tellHour();
       void readSky();
       if (!still && visible) scene.play();
     };
@@ -216,15 +229,10 @@ export default component$(() => {
     const skyTimer = setInterval(() => void readSky(), skyEvery);
     const hourTimer = setInterval(tellHour, hourEvery);
 
-    if (window.Meadow !== undefined) start();
-    else {
-      const script = document.createElement("script");
-      script.src = "/meadow/meadow.js";
-      script.onload = start;
-      document.head.append(script);
-    }
+    void start();
 
     task.cleanup(() => {
+      gone = true;
       clearInterval(skyTimer);
       clearInterval(hourTimer);
       watch.disconnect();
@@ -240,7 +248,11 @@ export default component$(() => {
         aria-label="The meadow, at the hour and in the weather it is in Chavannes-près-Renens"
         class="relative -mt-[76px] md:-mt-[84px]"
       >
-        <div ref={host} class="mw-host relative h-svh w-full overflow-hidden bg-[#7fa857]">
+        <div
+          ref={host}
+          class="mw-host relative h-svh w-full overflow-hidden bg-[#7fa857] bg-cover bg-[position:62%_50%]"
+          style={{ backgroundImage: "url(/meadow/base.webp)" }}
+        >
           <span aria-hidden="true" class="mw-cue absolute z-[2]">
             <svg viewBox="0 0 24 24" width="30" height="30">
               <path
@@ -323,7 +335,7 @@ export default component$(() => {
         <SectionHeading
           id="how-title"
           title="How it moves."
-          lede="No video and no game engine: one page of HTML that redraws itself on every frame."
+          lede="No video: a small engine of my own, written in Rust, redraws the whole scene on your graphics card for every frame."
         />
         <ul class="grid gap-[18px] sm:grid-cols-2">
           {notes.map((n, i) => (
