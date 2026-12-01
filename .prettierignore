@@ -1,3 +1,4 @@
 # The meadow's engine and loader, exported from the marsam project; not edited here
 public/meadow/meadow.js
 public/meadow/marsam.js
+public/meadow/piece.js

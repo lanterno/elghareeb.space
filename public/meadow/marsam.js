@@ -1,19 +1,19 @@
-export class MeadowView {
+export class View {
     static __wrap(ptr) {
-        const obj = Object.create(MeadowView.prototype);
+        const obj = Object.create(View.prototype);
         obj.__wbg_ptr = ptr;
-        MeadowViewFinalization.register(obj, obj.__wbg_ptr, obj);
+        ViewFinalization.register(obj, obj.__wbg_ptr, obj);
         return obj;
     }
     __destroy_into_raw() {
         const ptr = this.__wbg_ptr;
         this.__wbg_ptr = 0;
-        MeadowViewFinalization.unregister(this);
+        ViewFinalization.unregister(this);
         return ptr;
     }
     free() {
         const ptr = this.__destroy_into_raw();
-        wasm.__wbg_meadowview_free(ptr, 0);
+        wasm.__wbg_view_free(ptr, 0);
     }
     /**
      * Adds one picture as straight RGBA pixels, with `mips` half-size copies for clean shrinking
@@ -29,7 +29,7 @@ export class MeadowView {
         const val4 = +mips;
         const ptr0 = passArray8ToWasm0(pixels, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.meadowview_add_texture(this.__wbg_ptr, val2, val3, ptr0, len0, val4);
+        const ret = wasm.view_add_texture(this.__wbg_ptr, val2, val3, ptr0, len0, val4);
         return ret >>> 0;
     }
     /**
@@ -39,7 +39,7 @@ export class MeadowView {
         let deferred1_0;
         let deferred1_1;
         try {
-            const ret = wasm.meadowview_backend(this.__wbg_ptr);
+            const ret = wasm.view_backend(this.__wbg_ptr);
             deferred1_0 = ret[0];
             deferred1_1 = ret[1];
             return getStringFromWasm0(ret[0], ret[1]);
@@ -48,48 +48,70 @@ export class MeadowView {
         }
     }
     /**
-     * Takes the canvas and brings up the graphics card: WebGPU if the browser has it, else WebGL2
+     * Takes the canvas and brings up the graphics card (WebGPU if the browser has it, else
+     * WebGL2) for the piece called `name`
      * @param {HTMLCanvasElement} canvas
-     * @returns {Promise<MeadowView>}
+     * @param {string} name
+     * @returns {Promise<View>}
      */
-    static create(canvas) {
-        const ret = wasm.meadowview_create(canvas);
+    static create(canvas, name) {
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.view_create(canvas, ptr0, len0);
         return ret;
     }
     /**
-     * Draws the scene at `t` seconds; `hours` and `minutes` set the tower clock
+     * Draws the piece at `t` seconds; `hours` and `minutes` are the real time of day
      * @param {number} t
      * @param {number} hours
      * @param {number} minutes
      */
     frame(t, hours, minutes) {
-        const ret = wasm.meadowview_frame(this.__wbg_ptr, t, hours, minutes);
+        const ret = wasm.view_frame(this.__wbg_ptr, t, hours, minutes);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
+    }
+    /**
+     * Seconds until the piece comes round again
+     * @returns {number}
+     */
+    length() {
+        const ret = wasm.view_length(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * Every piece there is
+     * @returns {string[]}
+     */
+    static pieces() {
+        const ret = wasm.view_pieces();
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
     }
     /**
      * @param {number} width
      * @param {number} height
      */
     resize(width, height) {
-        wasm.meadowview_resize(this.__wbg_ptr, width, height);
+        wasm.view_resize(this.__wbg_ptr, width, height);
     }
     /**
-     * Zoom, and the point to keep in view as fractions of the painting
+     * Zoom, and the point to keep in view as fractions of the stage
      * @param {number} zoom
      * @param {number} fx
      * @param {number} fy
      */
     set_camera(zoom, fx, fy) {
-        wasm.meadowview_set_camera(this.__wbg_ptr, zoom, fx, fy);
+        wasm.view_set_camera(this.__wbg_ptr, zoom, fx, fy);
     }
     /**
      * 0 afternoon, 0.33 golden hour, 0.66 dusk, 1 night
      * @param {number} hour
      */
     set_hour(hour) {
-        wasm.meadowview_set_hour(this.__wbg_ptr, hour);
+        wasm.view_set_hour(this.__wbg_ptr, hour);
     }
     /**
      * @param {boolean} wet
@@ -97,11 +119,11 @@ export class MeadowView {
      * @param {boolean} dull
      */
     set_mood(wet, dark, dull) {
-        wasm.meadowview_set_mood(this.__wbg_ptr, wet, dark, dull);
+        wasm.view_set_mood(this.__wbg_ptr, wet, dark, dull);
     }
     /**
      * The real sky: "clear", "cloudy", "rain", "storm", "snow" or "fog"; how hard it comes
-     * down (0..1); and the wind (1 still, 3.5 a gale). "none" is the painting's own fair day.
+     * down (0..1); and the wind (1 still, 3.5 a gale). "none" is the piece's own sky.
      * @param {string} sky
      * @param {number} intensity
      * @param {number} wind
@@ -111,30 +133,30 @@ export class MeadowView {
         const val3 = +wind;
         const ptr0 = passStringToWasm0(sky, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
-        wasm.meadowview_set_weather(this.__wbg_ptr, ptr0, len0, val2, val3);
+        wasm.view_set_weather(this.__wbg_ptr, ptr0, len0, val2, val3);
     }
     /**
      * How much the last frame took to describe: (triangles, draw calls)
      * @returns {Uint32Array}
      */
     stats() {
-        const ret = wasm.meadowview_stats(this.__wbg_ptr);
+        const ret = wasm.view_stats(this.__wbg_ptr);
         var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
     }
     /**
-     * The pictures the scene needs, in the order they must be added
+     * The pictures this piece needs, in the order they must be added
      * @returns {string[]}
      */
-    static textures() {
-        const ret = wasm.meadowview_textures();
+    textures() {
+        const ret = wasm.view_textures(this.__wbg_ptr);
         var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
     }
 }
-if (Symbol.dispose) MeadowView.prototype[Symbol.dispose] = MeadowView.prototype.free;
+if (Symbol.dispose) View.prototype[Symbol.dispose] = View.prototype.free;
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
@@ -1020,10 +1042,6 @@ function __wbg_get_imports() {
         },
         __wbg_maxVertexBuffers_473f2615aa5963dd: function(arg0) {
             const ret = arg0.maxVertexBuffers;
-            return ret;
-        },
-        __wbg_meadowview_new: function(arg0) {
-            const ret = MeadowView.__wrap(arg0);
             return ret;
         },
         __wbg_minStorageBufferOffsetAlignment_f9ce2fe03a21a2e4: function(arg0) {
@@ -1977,6 +1995,10 @@ function __wbg_get_imports() {
         __wbg_vertexAttribPointer_9e0e4517b8d274bd: function(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
             arg0.vertexAttribPointer(arg1 >>> 0, arg2, arg3 >>> 0, arg4 !== 0, arg5, arg6);
         },
+        __wbg_view_new: function(arg0) {
+            const ret = View.__wrap(arg0);
+            return ret;
+        },
         __wbg_viewport_aaac6dd8cff1831a: function(arg0, arg1, arg2, arg3, arg4) {
             arg0.viewport(arg1, arg2, arg3, arg4);
         },
@@ -1994,23 +2016,23 @@ function __wbg_get_imports() {
             arg0.writeTexture(arg1, getArrayU8FromWasm0(arg2, arg3), arg4, arg5);
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1603, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1627, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h8a2240ac94d46e9b);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUDevice")], shim_idx: 29, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUDevice")], shim_idx: 53, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("any")], shim_idx: 29, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d_14);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("any")], shim_idx: 53, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d_16);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("undefined")], shim_idx: 29, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d_15);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("undefined")], shim_idx: 53, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d_17);
             return ret;
         },
         __wbindgen_generic_0000000000000005: function(arg0) {
@@ -2087,15 +2109,15 @@ function wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d(arg0, arg
     }
 }
 
-function wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d_14(arg0, arg1, arg2) {
-    const ret = wasm.wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d_14(arg0, arg1, arg2);
+function wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d_16(arg0, arg1, arg2) {
+    const ret = wasm.wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d_16(arg0, arg1, arg2);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
 }
 
-function wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d_15(arg0, arg1, arg2) {
-    const ret = wasm.wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d_15(arg0, arg1, arg2);
+function wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d_17(arg0, arg1, arg2) {
+    const ret = wasm.wasm_bindgen__convert__closures_____invoke__h2fcd231fd626939d_17(arg0, arg1, arg2);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
@@ -2185,9 +2207,9 @@ const __wbindgen_enum_GpuVertexFormat = ["uint8", "uint8x2", "uint8x4", "sint8",
 
 
 const __wbindgen_enum_GpuVertexStepMode = ["vertex", "instance"];
-const MeadowViewFinalization = (typeof FinalizationRegistry === 'undefined')
+const ViewFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
-    : new FinalizationRegistry(ptr => wasm.__wbg_meadowview_free(ptr, 1));
+    : new FinalizationRegistry(ptr => wasm.__wbg_view_free(ptr, 1));
 
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();

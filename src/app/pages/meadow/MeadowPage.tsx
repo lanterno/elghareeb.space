@@ -40,7 +40,7 @@ interface MeadowModule {
 }
 
 /** Stamped with the build it points at, so a new build is never served from an old cache */
-const sceneModule = "/meadow/meadow.js?v=2c87e321ae";
+const sceneModule = "/meadow/meadow.js?v=5fa0c475e9";
 
 /** `?light=dusk` shows another hour, for looking at one without waiting for it */
 const lights: Record<string, number> = { day: 0, golden: 0.33, dusk: 0.66, night: 1 };
