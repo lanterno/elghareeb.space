@@ -41,9 +41,25 @@ export async function mountPiece(host, name, pictures = {}, opens = 0) {
   host.append(canvas);
 
   let running = false, raf = 0, t0 = 0, last = opens, frameMs = 0, frames = 0, since = performance.now(), fps = 0;
+  // A new weather reading never snaps the wind: the vane swings round the short way and the
+  // anemometer speeds up or slows down over EASE ms. `wind` is what is drawn now, easing from
+  // `was` toward `goal` (each [strength, degrees from]); the engine keeps the cups' turn smooth.
+  // An engine without steering (built before the observatory) just takes each reading as it is.
+  const EASE = 4000;
+  const wind = view.steer ? { now: null, was: null, goal: null, at: 0, ms: 0, read: false } : null;
+  const steer = t => {
+    if (!wind || !wind.goal) return;
+    const p = wind.ms ? Math.min(1, (performance.now() - wind.at) / wind.ms) : 1, e = p * p * (3 - 2 * p);
+    const [s0, f0] = wind.was, [s1, f1] = wind.goal;
+    const turn = ((((f1 - f0) % 360) + 540) % 360) - 180;   // the short way round
+    wind.now[0] = s0 + (s1 - s0) * e;
+    wind.now[1] = (((f0 + turn * e) % 360) + 360) % 360;
+    view.steer(wind.now[0], wind.now[1], t);
+  };
   const draw = t => {
     const now = new Date(), minutes = now.getMinutes() + now.getSeconds() / 60;
     const began = performance.now();
+    steer(t);
     view.frame(t, (now.getHours() % 12) + minutes / 60, minutes);
     frameMs += (performance.now() - began - frameMs) * 0.05;   // a slow average of the time spent describing a frame
   };
@@ -73,8 +89,27 @@ export async function mountPiece(host, name, pictures = {}, opens = 0) {
     pause() { running = false; cancelAnimationFrame(raf); },
     seek(t) { last = t; t0 = performance.now() - last * 1000; draw(t); },
     hour(h) { view.set_hour(h); if (!running) draw(last); },
-    /** The real sky: { scene: clear|cloudy|rain|storm|snow|fog, intensity: 0..1, wind: 1..3.5 }, or null */
-    weather(w) { if (w) view.set_weather(w.scene, w.intensity || 0, w.wind || 1); else view.set_weather('none', 0, 1); if (!running) draw(last); },
+    /** The real sky: { scene: clear|cloudy|rain|storm|snow|fog, intensity: 0..1, wind: 1..3.5,
+     *  wind_from: degrees the wind blows from (0 north, 90 east), or null }, or null */
+    weather(w) {
+      // hold the wind as it is drawn now, so the new reading cannot snap it
+      if (wind) {
+        if (!wind.now) wind.now = Array.from(view.wind());
+        view.steer(wind.now[0], wind.now[1], last);
+      }
+      if (w) view.set_weather(w.scene, w.intensity || 0, w.wind || 1); else view.set_weather('none', 0, 1);
+      // an engine built before the vane had no such method; NaN says there is no reading
+      if (view.set_wind_from) view.set_wind_from(w && typeof w.wind_from === 'number' ? w.wind_from : NaN);
+      if (wind) {
+        // then ease from there to what the reading makes; a paused piece just takes it
+        const goal = Array.from(view.wind());
+        if (goal.every(Number.isFinite) && wind.now.every(Number.isFinite)) Object.assign(wind, { was: wind.now.slice(), goal, at: performance.now(), ms: running && wind.read ? EASE : 0 });
+        else { wind.now = goal; wind.goal = null; view.steer(NaN, NaN, last); }
+      }
+      // the first real reading is where the vane already stood: only later ones swing it round
+      if (wind && w && typeof w.wind_from === 'number') wind.read = true;
+      if (!running) draw(last);
+    },
     /** For a host that draws its own weather and night over the piece: { wet, dark, dull } */
     mood(m) { view.set_mood(!!m.wet, !!m.dark, !!m.dull); if (!running) draw(last); },
     camera(c) { view.set_camera(c.zoom, c.fx, c.fy); if (!running) draw(last); },
