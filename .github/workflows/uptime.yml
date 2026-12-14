@@ -23,7 +23,10 @@ jobs:
       - name: The Worker is in front, recounting the dates
         run: |
           set -euo pipefail
-          curl -sS https://elghareeb.space/ | grep -q "data-live-year=\"\">$(date -u +%Y)<" \
+          # Into a variable first: piped into `grep -q`, which stops reading at the
+          # first match, curl fails with (23) and pipefail turns the match into a failure.
+          html=$(curl -sS https://elghareeb.space/)
+          grep -q "data-live-year=\"\">$(date -u +%Y)<" <<<"$html" \
             || { echo "the copyright year was not recounted for today"; exit 1; }
 
       - name: The stats page asks for a password
