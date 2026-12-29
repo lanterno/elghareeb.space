@@ -1,13 +1,15 @@
 /**
  * The Worker in front of the static site. Every request is served from the built assets, with
- * the dates a page marked as live recounted for today (`live.ts`), except three: `POST /api/event`
+ * the dates a page marked as live recounted for today (`live.ts`), except four: `POST /api/event`
  * stores one interaction in Analytics Engine (`event.ts` says what), `GET /stats` shows them
- * to the owner (`stats.ts`), and `GET /api/sky` is the weather the meadow page draws (`sky.ts`).
+ * to the owner (`stats.ts`), and `GET /api/sky` and `GET /api/sky/weeks` are the weather the
+ * meadow page draws: the sky of now (`sky.ts`) and what the last weeks have left (`weeks.ts`).
  */
 import { parseEvent } from "./event";
 import { recounted } from "./live";
 import { skyResponse } from "./sky";
 import { type StatsEnv, statsResponse } from "./stats";
+import { weeksResponse } from "./weeks";
 
 interface Env extends StatsEnv {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -25,11 +27,12 @@ export default {
   async fetch(request: EdgeRequest, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
     if (pathname === "/stats") return statsResponse(request, env);
-    if (pathname === "/api/sky") {
+    if (pathname === "/api/sky" || pathname === "/api/sky/weeks") {
       const cache = (caches as unknown as { default: Cache }).default;
-      return skyResponse({
+      const answer = pathname === "/api/sky" ? skyResponse : weeksResponse;
+      return answer({
         cache: { match: (key) => cache.match(key), put: (key, value) => cache.put(key, value) },
-        fetch: (url) => fetch(url),
+        fetch: (url, init) => fetch(url, init),
       });
     }
     if (pathname !== "/api/event") return recounted(await env.ASSETS.fetch(request));

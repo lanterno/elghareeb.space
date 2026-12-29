@@ -1,56 +1,102 @@
 import { component$, useSignal, useStyles$, useVisibleTask$ } from "@builder.io/qwik";
+import { isBrowser } from "@builder.io/qwik/build";
 
+import { type Light, live, liveStill } from "~/platform/kernel";
 import { pageHead } from "~/platform/seo";
 import { ClosingScene, SectionHeading } from "~/platform/ui";
 
-import { hourAt, type SunDay } from "./daylight";
 import styles from "./meadow.css?inline";
+import ImgAirship from "./residents/airship.webp?jsx";
+import ImgDragon from "./residents/dragon.webp?jsx";
+import ImgFlock from "./residents/flock.webp?jsx";
+import ImgFox from "./residents/fox.webp?jsx";
+import ImgGiant from "./residents/giant.webp?jsx";
+import ImgRider from "./residents/rider.webp?jsx";
+import ImgShip from "./residents/ship.webp?jsx";
+import ImgTrain from "./residents/train.webp?jsx";
+import { askAgainIn, dryWeeks, type Sky, skyIn, skyScenes, weeksIn } from "./weather";
 
-import type { JSXOutput } from "@builder.io/qwik";
 import type { DocumentHead } from "@builder.io/qwik-city";
 
 /**
- * The scene, as public/meadow/meadow.js hands it back. It is drawn by marsam, a small engine of
- * mine in Rust on wgpu, compiled to WebAssembly; `just export-site` in that project fills
- * public/meadow/ and restamps the address below.
+ * The scene, as public/meadow/strokes-meadow.js hands it back. It is drawn by marsam, a small
+ * engine of mine in Rust on wgpu, compiled to WebAssembly; `just export-site` in that project
+ * fills public/meadow/ and restamps the two addresses below.
  */
 interface MeadowScene {
+  /** A browser that cannot run the engine is handed a plain picture instead */
+  still: boolean;
   play(): void;
   pause(): void;
   camera(view: { zoom: number; fx: number; fy: number }): void;
+  /** The real moment: the engine finds the sun and the moon for it. It is told again as time goes */
+  when(now: Date): void;
+  /** Or a light with no date: 0 is the afternoon, 1 the night */
   hour(h: number): void;
-  weather(sky: Sky | null): void;
+  /** The season of a day; all of it is painted again for another */
+  season(day: Date): void;
+  weather(sky: Omit<Sky, "label" | "temp">): void;
+  /** The weather of the last weeks, for the snow and the wet that lie; throws at any other text */
+  history(weeks: string): void;
+  /**
+   * Called when the browser has taken the graphics card away, as a phone does with a page that is
+   * long out of sight. The scene has taken itself off the page by then.
+   */
+  onlost: (() => void) | null;
+  /**
+   * Takes it off the page and gives the graphics card's memory back, a quarter of a gigabyte, for
+   * the site's own links never reload the page. Nothing may be asked of it afterwards.
+   */
+  end(): void;
 }
-
-/** What `GET /api/sky` answers (worker/sky.ts): the weather and the sun over Chavannes */
-interface Sky {
-  scene: string;
-  intensity: number;
-  label: string;
-  place: string;
-  sun: SunDay[];
-  temp: number;
-  wind: number;
-}
-
-const skyScenes = ["clear", "cloudy", "rain", "storm", "snow", "fog"];
 
 interface MeadowModule {
-  mount(host: HTMLElement): Promise<MeadowScene>;
+  /**
+   * `told` is handed the scene before its first frame. What it is told there it opens on; told
+   * later, all of it is worked out once more, and the page stands still for that.
+   */
+  mount(
+    host: HTMLElement,
+    show: undefined,
+    told: (scene: MeadowScene) => void
+  ): Promise<MeadowScene>;
 }
 
-/** Stamped with the build it points at, so a new build is never served from an old cache */
-const sceneModule = "/meadow/meadow.js?v=145728ce3e";
+/** Stamped with the build they point at, so a new build is never served from an old cache */
+const sceneModule = "/meadow/strokes-meadow.js?v=773158317c";
+/** What shows until the scene is up; the Worker picks the one of the season and the light */
+const plainStill = "/meadow/still.webp?v=773158317c";
 
-/** `?light=dusk` shows another hour, for looking at one without waiting for it */
-const lights: Record<string, number> = { day: 0, golden: 0.33, dusk: 0.66, night: 1 };
+/** `?light=dusk` and `?wx=snow` show another light or sky, for looking at one without waiting */
+const lights: Record<string, { hour: number; still: Light }> = {
+  day: { hour: 0, still: "day" },
+  golden: { hour: 0.33, still: "dusk" },
+  dusk: { hour: 0.66, still: "dusk" },
+  night: { hour: 1, still: "night" },
+};
 
 /** The scene is framed whole, a little right of centre where the house stands */
 const view = { zoom: 1, fx: 0.62, fy: 0.5 };
 
-/** How often the sky is read again, and the hour recounted from the last reading */
-const skyEvery = 20 * 60 * 1000;
-const hourEvery = 60 * 1000;
+/** How often the moment is told */
+const momentEvery = 60 * 1000;
+
+/**
+ * What is in one of the Worker's readings; nothing when there is none, or something else came in
+ * its place. It is asked for past the browser's own cache: the edge keeps a reading as long as it
+ * holds, and a browser that then kept it for hours of its own would call an old sky "right now".
+ */
+async function reading<T>(
+  path: string,
+  contents: (text: string) => T | undefined
+): Promise<T | undefined> {
+  try {
+    const response = await fetch(path, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    return response.status === 200 ? contents(await response.text()) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const chapters = [
   {
@@ -61,7 +107,7 @@ const chapters = [
   {
     hour: "Golden hour",
     title: "Something long in the sky.",
-    body: "A jade dragon threads between the towers. Far off on the shore, a giant walks the hills with its visor lit. When the rocket ship leaves, a rider on a hoverboard races it up.",
+    body: "A silver dragon passes behind the towers and loops the loop over the lake. On the far shore, a giant walks by with its visor lit. When the rocket ship leaves, a rider on a hoverboard races it up.",
   },
   {
     hour: "Dusk",
@@ -70,84 +116,85 @@ const chapters = [
   },
   {
     hour: "Night",
-    title: "Fireflies over the meadow.",
-    body: "Stars come out above the clouds and the moon rises. The clock on the tower keeps your time: it reads the hour from your own device.",
+    title: "The moon is the real one.",
+    body: "It rises, sets and wanes as it does outside, and the stars come out when the sky is clear. In summer there are fireflies over the grass. The clock on the tower keeps your time: it reads the hour from your own device.",
   },
 ];
 
 const residents = [
   {
-    id: "ship",
+    Portrait: ImgShip,
     name: "The rocket ship",
     line: "Lands on the castle’s pad once a minute, opens its door, and leaves the way it came.",
   },
   {
-    id: "dragon",
-    name: "The jade dragon",
-    line: "Threads the towers in the afternoon, and is gone before the train comes back.",
+    Portrait: ImgDragon,
+    name: "The river dragon",
+    line: "Silver, with a coral mane. Passes behind the towers and loops the loop over the lake.",
   },
   {
-    id: "mecha",
+    Portrait: ImgGiant,
     name: "The giant on the shore",
-    line: "Walks the far hills from one edge to the other. Its thrusters fire every twelve seconds.",
+    line: "Walks the far shore from one edge to the other. Its thrusters fire every twelve seconds.",
   },
   {
-    id: "fox",
+    Portrait: ImgFox,
     name: "The fox spirit",
     line: "Sits under the tree on the right with three fox-fires circling it, brightest after dark.",
   },
   {
-    id: "rider",
+    Portrait: ImgRider,
     name: "The hoverboard rider",
     line: "Waits for the rocket ship to lift off, then races it up past the windmill.",
   },
   {
-    id: "train",
+    Portrait: ImgTrain,
     name: "The steam train",
-    line: "Two passes a minute, one each way, with a stop at the station by the library.",
+    line: "Two passes a minute, one each way, with a stop at its own small station.",
   },
   {
-    id: "airship",
+    Portrait: ImgAirship,
     name: "The airship",
     line: "Patched in two colours, it drifts the length of the sky and slips behind the towers.",
   },
   {
-    id: "flock",
+    Portrait: ImgFlock,
     name: "The flock",
     line: "Nine sheep, two of them lambs, each with four favourite spots to graze.",
   },
-] as const;
+];
 
 const notes = [
   {
-    title: "Drawn in code",
-    body: "Every roof tile, cloud and character is SVG written by a script, then painted by a headless browser. There is no hand-drawn file to open.",
+    title: "Laid stroke by stroke",
+    body: "It starts from painted studies, which I made with an image model. A program of mine lays each one again in brush strokes, about 300,000 in all.",
   },
   {
-    title: "Cut from one painting",
-    body: "The castle and the foreground are lifted out of the painting with masks, so a dragon can pass behind a tower and the train behind the clock tower.",
+    title: "Lit, not coloured in",
+    body: "Each stroke knows which way it faces, how far off it is and what it is made of. The sun or the moon of the moment lights it, and after dark the lamps do too.",
   },
   {
-    title: "Sixty seconds, exactly",
-    body: "Each thing that moves is a function of the time, on a period that divides a minute. The scene comes back to where it started without a seam.",
+    title: "Four seasons",
+    body: "The trees and the grass change with the real year. Snow lies on the roofs only when it has fallen where I live.",
   },
   {
-    title: "Night from the same pixels",
-    body: "The lit windows were picked out of the afternoon painting by their colour, so they can glow when night falls.",
+    title: "A minute, inside a real day",
+    body: "The residents come back to where they started every sixty seconds, without a seam. The light, the clouds and the snow take the time they really take.",
   },
 ];
 
 const wallpapers = [
-  { label: "MacBook", size: "3456 × 2234", file: "meadow-macbook-3456x2234.jpg", mb: "1.2" },
+  { label: "MacBook", size: "3456 × 2234", file: "meadow-macbook-3456x2234.jpg", mb: "1.1" },
   { label: "4K display", size: "3840 × 2160", file: "meadow-4k-3840x2160.jpg", mb: "1.2" },
   { label: "5K display", size: "5120 × 2880", file: "meadow-5k-5120x2880.jpg", mb: "1.9" },
-  { label: "Phone", size: "1290 × 2796", file: "meadow-phone-1290x2796.jpg", mb: "0.7" },
+  { label: "Phone", size: "1290 × 2796", file: "meadow-phone-1290x2796.jpg", mb: "0.5" },
 ];
 
 /** /meadow/ — a living painting, under the real sky and at the real hour of where I live */
 export default component$(() => {
   useStyles$(styles);
   const frame = useSignal<HTMLElement>();
+  const still = useSignal<HTMLImageElement>();
   const host = useSignal<HTMLElement>();
   const skyLine = useSignal<HTMLElement>();
 
@@ -155,88 +202,197 @@ export default component$(() => {
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$((task) => {
     const section = frame.value;
+    const picture = still.value;
     const stage = host.value;
-    if (section === undefined || stage === undefined) return;
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (section === undefined || picture === undefined || stage === undefined) return;
+    const asked = new URLSearchParams(location.search);
+    const askedLight = lights[asked.get("light") ?? ""];
+    const askedSky = skyScenes.find((sky) => sky === asked.get("wx"));
+
+    // The engine is several megabytes, so it is left out where nothing may move, where data is
+    // to be saved and where it could not run. The still says as much of the hour as it can.
+    const { connection, gpu } = navigator as {
+      connection?: { saveData?: boolean };
+      gpu?: { requestAdapter(): Promise<unknown> };
+    };
+    const stands =
+      matchMedia("(prefers-reduced-motion: reduce)").matches || connection?.saveData === true;
+
+    /** From when it may be told things; it is `up` once it shows and may play */
     let scene: MeadowScene | undefined;
-    let visible = true;
-
-    let sun: SunDay[] = [];
-
-    // The hour follows the real day over Chavannes: night there is night here
-    const tellHour = (): void => {
-      const asked = lights[new URLSearchParams(location.search).get("light") ?? ""];
-      scene?.hour(asked ?? hourAt(Date.now() / 1000, sun));
-    };
-
-    // The real sky over the painting. `?wx=snow` draws another one, for looking at a scene
-    // without waiting for the weather; a failed reading leaves the painting's own fair day.
-    const readSky = async (): Promise<void> => {
-      const asked = new URLSearchParams(location.search).get("wx");
-      if (asked !== null && skyScenes.includes(asked)) {
-        scene?.weather({
-          scene: asked,
-          intensity: 0.85,
-          label: asked,
-          place: "",
-          sun: [],
-          temp: 0,
-          wind: 1,
-        });
-        return;
-      }
-      try {
-        const response = await fetch("/api/sky");
-        if (response.status !== 200) return;
-        const read = (await response.json()) as Sky;
-        scene?.weather(read);
-        // A reading kept from before the sun was part of it has none
-        sun = Array.isArray(read.sun) ? read.sun : [];
-        tellHour();
-        // Set by hand, like the chapters: a re-render would take the scene out of its host
-        if (skyLine.value !== undefined) {
-          skyLine.value.textContent = `: ${read.label} right now, ${String(read.temp)} °C.`;
-        }
-      } catch {
-        // No reading: the painting stays as it was drawn
-      }
-    };
-
-    // Without WebGL or WebAssembly the engine cannot start; the painting behind it stays as a still
+    let up = false;
+    let visible = false;
+    let started = false;
     let gone = false;
-    const start = async (): Promise<void> => {
-      try {
-        const engine = (await import(/* @vite-ignore */ sceneModule)) as MeadowModule;
-        const mounted = await engine.mount(stage);
-        if (gone) return;
-        scene = mounted;
-      } catch {
+    /** Asked anew each time, for whoever visits may leave while something is waited for */
+    const left = (): boolean => gone;
+    let day = 0;
+
+    // The light and the season follow the real day over Chavannes: night there is night here
+    const tellMoment = (): void => {
+      const now = new Date();
+      if (scene === undefined) {
+        const address = liveStill(plainStill, now, askedLight?.still);
+        if (picture.getAttribute("src") !== address) picture.src = address;
         return;
       }
-      scene.camera(view);
-      tellHour();
-      void readSky();
-      if (!still && visible) scene.play();
+      if (askedLight === undefined) scene.when(now);
+      else scene.hour(askedLight.hour);
+      const noon = new Date(now).setHours(12, 0, 0, 0);
+      if (noon !== day) scene.season(new Date(noon));
+      day = noon;
+    };
+
+    let sky: Sky | undefined;
+    const dry = dryWeeks(new Date());
+    /** Dry until they are read, for the scene must not lie under snow that never fell */
+    let weeks = dry;
+    let toldWeeks: string | undefined;
+    /** Whether the readings have come, or the news that there are none */
+    let answered = false;
+    let failures = 0;
+    let skyTimer: ReturnType<typeof setTimeout> | undefined;
+    const tellSky = (): void => {
+      if (scene === undefined || !answered) return;
+      if (askedSky !== undefined) {
+        scene.weather({ scene: askedSky, intensity: 0.85, wind: 1, wind_from: null });
+        return;
+      }
+      if (weeks !== toldWeeks) {
+        toldWeeks = weeks;
+        try {
+          scene.history(weeks);
+        } catch {
+          scene.history(dry);
+        }
+      }
+      if (sky !== undefined) scene.weather(sky);
+    };
+
+    // The real sky over the painting; a failed reading leaves the last one, and is soon tried again
+    const readSky = async (): Promise<void> => {
+      if (askedSky === undefined) {
+        const [now, past] = await Promise.all([
+          reading("/api/sky", skyIn),
+          stands ? weeks : reading("/api/sky/weeks", weeksIn),
+        ]);
+        if (gone) return;
+        weeks = past ?? weeks;
+        if (now !== undefined) {
+          sky = now;
+          // Set by hand, like the still: a re-render would take the scene out of its host
+          if (skyLine.value !== undefined) {
+            skyLine.value.textContent = `: ${sky.label} right now, ${String(sky.temp)} °C.`;
+          }
+        }
+        failures = now === undefined || past === undefined ? failures + 1 : 0;
+        skyTimer = setTimeout(() => void readSky(), askAgainIn(failures));
+      }
+      answered = true;
+      tellSky();
+    };
+
+    const play = (): void => {
+      if (!up) return;
+      if (visible && !document.hidden) scene?.play();
+      else scene?.pause();
+    };
+
+    /** The page goes on with its still */
+    const without = (): void => {
+      up = false;
+      scene = undefined;
+      day = 0;
+      toldWeeks = undefined;
+      delete stage.dataset["up"];
+      tellMoment();
+    };
+
+    let read = Promise.resolve();
+    /** Whether the scene is to come up once more, as soon as somebody looks */
+    let owed = false;
+    const bring = async (): Promise<void> => {
+      const began = performance.now();
+      const run = { lost: false };
+      let mounted: MeadowScene;
+      try {
+        // A browser may know of WebGPU and have no card for it
+        if (((await gpu?.requestAdapter()) ?? null) === null) return;
+        const engine = (await import(/* @vite-ignore */ sceneModule)) as MeadowModule;
+        if (left()) return;
+        // The readings are most often here before the engine is, and then it opens on them
+        mounted = await engine.mount(stage, undefined, (told) => {
+          // Whoever has left meanwhile is spared the first frame, which is most of the work
+          if (left()) {
+            told.end();
+            return;
+          }
+          scene = told;
+          scene.onlost = () => {
+            run.lost = true;
+            without();
+            // Once more, but not again and again where the card is lost each time
+            owed = performance.now() - began > 60_000;
+            again();
+          };
+          scene.camera(view);
+          tellMoment();
+          tellSky();
+        });
+      } catch {
+        // It may have broken after it was told
+        without();
+        return;
+      }
+      // Where they are not, it is not shown before it has them, or it would open under another sky
+      await read;
+      if (run.lost) return;
+      // Handed a plain picture, the page keeps its own: that one is of now
+      if (left() || mounted.still) {
+        mounted.end();
+        without();
+        return;
+      }
+      up = true;
+      stage.dataset["up"] = "";
+      play();
+    };
+
+    const again = (): void => {
+      if (!owed || gone || document.hidden) return;
+      owed = false;
+      void bring();
+    };
+
+    const start = async (): Promise<void> => {
+      started = true;
+      tellMoment();
+      read = readSky();
+      if (!stands) await bring();
     };
 
     const watch = new IntersectionObserver((entries) => {
-      visible = entries.some((entry) => entry.isIntersecting);
-      if (scene === undefined || still) return;
-      if (visible) scene.play();
-      else scene.pause();
+      visible = entries.at(-1)?.isIntersecting === true;
+      if (visible && !started) void start();
+      play();
     });
     watch.observe(section);
-    const skyTimer = setInterval(() => void readSky(), skyEvery);
-    const hourTimer = setInterval(tellHour, hourEvery);
-
-    void start();
+    const back = (): void => {
+      if (!document.hidden && started) tellMoment();
+      again();
+      play();
+    };
+    document.addEventListener("visibilitychange", back);
+    const momentTimer = setInterval(tellMoment, momentEvery);
 
     task.cleanup(() => {
       gone = true;
-      clearInterval(skyTimer);
-      clearInterval(hourTimer);
+      clearTimeout(skyTimer);
+      clearInterval(momentTimer);
+      document.removeEventListener("visibilitychange", back);
       watch.disconnect();
-      scene?.pause();
+      // One that is not up yet is ended by `start`, as soon as it is handed over
+      if (up) scene?.end();
     });
   });
 
@@ -248,11 +404,18 @@ export default component$(() => {
         aria-label="The meadow, at the hour and in the weather it is in Chavannes-près-Renens"
         class="relative -mt-[76px] md:-mt-[84px]"
       >
-        <div
-          ref={host}
-          class="mw-host relative h-svh w-full overflow-hidden bg-[#7fa857] bg-cover bg-[position:62%_50%]"
-          style={{ backgroundImage: "url(/meadow/base.webp)" }}
-        >
+        <div class="mw-host relative h-svh w-full overflow-hidden bg-[#7fa857]">
+          <img
+            ref={still}
+            {...live.still(plainStill)}
+            src={isBrowser ? liveStill(plainStill, new Date()) : plainStill}
+            alt=""
+            width={1956}
+            height={1100}
+            fetchPriority="high"
+            class="mw-still"
+          />
+          <div ref={host} class="mw-scene" />
           <span aria-hidden="true" class="mw-cue absolute z-[2]">
             <svg viewBox="0 0 24 24" width="30" height="30">
               <path
@@ -279,13 +442,14 @@ export default component$(() => {
             The Meadow
           </h1>
           <p class="max-w-[34em] text-lg leading-relaxed text-ink-sky md:text-xl">
-            A house on four iron legs stands in an alpine meadow above the lake. Everything in it
-            moves, and all of it comes back around every sixty seconds.
+            A house on four iron legs stands in an alpine meadow above the lake. Those who live
+            there go about their day, and come back around every sixty seconds.
           </p>
           <p class="max-w-[34em] text-[16px] leading-relaxed text-ink-sky">
             The weather over it is the real one over Chavannes-près-Renens, where I live
             <span ref={skyLine}>.</span> When it rains there, the kite comes down and the villagers
-            stay in. The hour is real too: the lamps come on here when the sun sets there.
+            stay in. The hour and the season are real too: the lamps come on here when the sun sets
+            there, and snow lies here when it has fallen there.
           </p>
         </div>
         <ol class="grid gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-4">
@@ -315,12 +479,14 @@ export default component$(() => {
         <ul class="grid gap-[18px] sm:grid-cols-2 lg:grid-cols-4">
           {residents.map((r) => (
             <li
-              key={r.id}
+              key={r.name}
               class="flex flex-col overflow-hidden rounded-card bg-panel shadow-raised"
             >
-              <div aria-hidden="true" class={["mw-window", `mw-w-${r.id}`]}>
-                <Portrait id={r.id} />
-              </div>
+              <r.Portrait
+                alt=""
+                sizes="(min-width: 1024px) 270px, (min-width: 640px) 46vw, calc(100vw - 32px)"
+                class="aspect-[3/2] w-full object-cover"
+              />
               <div class="flex flex-col gap-2 p-6">
                 <h3 class="text-xl">{r.name}</h3>
                 <p class="text-[15px] leading-relaxed text-ink-sky">{r.line}</p>
@@ -335,7 +501,7 @@ export default component$(() => {
         <SectionHeading
           id="how-title"
           title="How it moves."
-          lede="No video: a small engine of my own, written in Rust, redraws the whole scene on your graphics card for every frame."
+          lede="No video: a small engine of my own, written in Rust, redraws the whole scene on your graphics card for every frame. If your browser cannot do that, or you asked it for less motion or less data, you see a still of the same hour."
         />
         <ul class="grid gap-[18px] sm:grid-cols-2">
           {notes.map((n, i) => (
@@ -356,7 +522,7 @@ export default component$(() => {
         <SectionHeading
           id="take-title"
           title="Take it home."
-          lede="The afternoon as a still, cut to the shape of your screen."
+          lede="A summer afternoon as a still, cut to the shape of your screen."
         />
         <ul class="grid gap-[18px] sm:grid-cols-2 lg:grid-cols-4">
           {wallpapers.map((w) => (
@@ -389,90 +555,9 @@ export default component$(() => {
   );
 });
 
-/** The little scene on each resident's card: the same sprites the painting uses */
-const Portrait = ({ id }: { id: string }): JSXOutput => {
-  const src = (name: string): string => `/meadow/${name}.webp`;
-  switch (id) {
-    case "ship":
-      return (
-        <div class="mw-float">
-          <img src={src("flame2")} alt="" width={40} height={70} class="mw-flame" />
-          <img src={src("ship")} alt="" width={100} height={158} class="mw-ship-body" />
-        </div>
-      );
-    case "dragon":
-      return (
-        <div class="mw-float mw-dragon-fly">
-          <svg viewBox="0 0 220 90" class="mw-dragon-body">
-            <path
-              d="M10 60 C 40 20, 70 80, 100 45 S 150 20, 175 40"
-              fill="none"
-              stroke="#2b1d16"
-              stroke-width="17"
-              stroke-linecap="round"
-            />
-            <path
-              d="M10 60 C 40 20, 70 80, 100 45 S 150 20, 175 40"
-              fill="none"
-              stroke="#4fb39a"
-              stroke-width="14"
-              stroke-linecap="round"
-            />
-            <path
-              d="M12 62 C 42 24, 70 84, 101 49 S 150 25, 175 44"
-              fill="none"
-              stroke="#f3e7cf"
-              stroke-width="4"
-              stroke-linecap="round"
-            />
-          </svg>
-          <img src={src("dhead")} alt="" width={60} height={38} class="mw-dragon-head" />
-        </div>
-      );
-    case "mecha":
-      return <div class="mw-mecha-walk" />;
-    case "fox":
-      return (
-        <div class="mw-fox">
-          <img src={src("foxtail")} alt="" width={18} height={42} class="mw-tail mw-tail-1" />
-          <img src={src("foxtail")} alt="" width={18} height={42} class="mw-tail mw-tail-2" />
-          <img src={src("foxtail")} alt="" width={18} height={42} class="mw-tail mw-tail-3" />
-          <img src={src("fox")} alt="" width={28} height={46} class="mw-fox-body" />
-          <span class="mw-orbit">
-            <img src={src("foxfire")} alt="" width={16} height={22} />
-            <img src={src("foxfire")} alt="" width={16} height={22} />
-            <img src={src("foxfire")} alt="" width={16} height={22} />
-          </span>
-        </div>
-      );
-    case "rider":
-      return <img src={src("surfer")} alt="" width={38} height={46} class="mw-rider" />;
-    case "train":
-      return (
-        <div class="mw-train">
-          <img src={src("car_gold")} alt="" width={84} height={48} />
-          <img src={src("car_teal")} alt="" width={84} height={48} />
-          <img src={src("tender")} alt="" width={40} height={42} />
-          <img src={src("loco")} alt="" width={92} height={58} />
-        </div>
-      );
-    case "airship":
-      return (
-        <img src={src("airship")} alt="" width={166} height={82} class="mw-float mw-airship" />
-      );
-    default:
-      return (
-        <div class="mw-flock">
-          <span class="mw-sheep" />
-          <span class="mw-sheep mw-lamb" />
-        </div>
-      );
-  }
-};
-
 export const head: DocumentHead = pageHead({
   title: "The Meadow",
   description:
-    "A living painting drawn in code: a walking house, a rocket ship, a dragon and a steam train in an alpine meadow, looping every sixty seconds under the real sky and hour of where I live.",
+    "A living painting: a house on iron legs, a rocket ship, a dragon and a steam train in an alpine meadow, under the real sky, season and hour of where I live.",
   path: "/meadow/",
 });

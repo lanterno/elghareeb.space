@@ -5,9 +5,9 @@ design, ui, scenery, seo, build plugins) imports only itself; `modules/` (career
 services, activity, blog) import `platform`, and each other only through `~/modules/<x>`; `app/` (routes,
 pages, shell) imports everything through those public APIs. ESLint enforces this
 (`no-restricted-imports` in `eslint.config.js`). `worker/` is the one piece of code that runs on a
-server: the Cloudflare Worker that serves the built site, recounts its live dates and records
-interactions; from `src/` it imports only `platform/kernel/live.ts`, so it counts dates the way
-the build does.
+server: the Cloudflare Worker that serves the built site, recounts its live dates, reads the
+weather for the meadow and records interactions; from `src/` it imports only
+`platform/kernel/live.ts`, so it counts dates the way the build does.
 
 ## A module
 
@@ -39,6 +39,30 @@ the copyright year, which conference balloons still show) are rendered with a `d
 attribute (`platform/kernel/live.ts`) and recounted by the Worker on every request, so nothing
 rebuilds just to keep a date right. Scheduled posts are the exception: a post is only generated
 once a build runs on or after its date.
+
+## The meadow
+
+The scene at `/meadow/` is drawn by marsam, an engine of my own in another repository. Its
+`just export-site` fills `public/meadow/` and stamps the two addresses in `MeadowPage.tsx`; those
+files are never edited here. A new stamp makes a browser fetch the new files, but the server answers
+any stamp with what it has, so browsers keep them for days and not for good (`public/_headers`).
+
+- **A still first.** There is a picture of the scene for each season and light. The Worker puts the
+  one of now into the page (`data-live-still`), so the first paint is already of the right hour. The
+  season is the one whose picture is nearest to the scene's own year, which goes by the sun and not
+  by the month (`platform/kernel/daylight.ts`). The still is also all that a visitor gets with
+  reduced motion, with Save-Data or without WebGPU; the engine and its paint, about 7 MB, are not
+  fetched then.
+- **The real sky.** `GET /api/sky` is the weather of now and `GET /api/sky/weeks` that of the last
+  85 days, from which the scene knows whether snow lies (`worker/sky.ts`, `worker/weeks.ts`). No
+  visitor's data is sent for either. The edge keeps a reading for twenty minutes and for an hour,
+  and a failed one for a minute; the page asks past the browser's cache. Told nothing of the weeks,
+  the scene would lie under snow all winter, so when they cannot be read the page tells it a dry
+  day (`weather.ts` beside the page) and asks again after a minute, then after longer.
+- **One scene at a time.** It holds a quarter of a gigabyte on the graphics card, and the site's own
+  links do not reload the page, so the page ends the scene when the visitor leaves.
+- **The portraits and the wallpapers** are frames of the scene, drawn again by
+  `bun src/app/pages/meadow/pictures.ts <the marsam folder>`.
 
 ## Design system
 

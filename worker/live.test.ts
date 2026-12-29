@@ -40,6 +40,31 @@ describe("recounted", () => {
     expect(await recounted(page(), on("2026-11-13")).text()).toBe("");
   });
 
+  test("shows the meadow's still of the hour", async () => {
+    const plain = "/meadow/still.webp?v=1";
+    const page = html(`<img src="${plain}" data-live-still="${plain}">`);
+    expect(await recounted(page, on("2027-07-01")).text()).toBe(
+      `<img src="/meadow/still-summer-day.webp?v=1" data-live-still="${plain}">`
+    );
+  });
+
+  test("never lets a returning browser keep the page of its last visit", () => {
+    const page = html("");
+    page.headers.set("etag", '"built"');
+    expect(recounted(page).headers.has("etag")).toBe(false);
+  });
+
+  test("answers a HEAD, whose headers the runtime does not let it change", () => {
+    const asked = new Response(null, { headers: { "content-type": "text/html", etag: '"built"' } });
+    // bun lets them be changed, Cloudflare does not
+    asked.headers.delete = () => {
+      throw new TypeError("Can't modify immutable headers.");
+    };
+    const page = recounted(asked);
+    expect(page.status).toBe(200);
+    expect(page.headers.has("etag")).toBe(false);
+  });
+
   test("leaves anything that is not HTML alone", async () => {
     const json = new Response('{"data-live-year":""}', {
       headers: { "content-type": "application/json" },

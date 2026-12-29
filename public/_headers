@@ -2,3 +2,16 @@
   Cache-Control: public, max-age=31536000, immutable
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+# The meadow's own files are asked for with a stamp that changes with every export, but the server
+# does not look at it: while a new version of the site spreads, an address may be answered with the
+# bytes of the version before it, or with a 404. Kept for good, that browser would never have a
+# scene that fits together again; kept for a day, it mends itself. For a week after that a visitor
+# is still answered at once from the browser, which asks for the file again behind their back
+/meadow/*.strokes
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+/meadow/*.wasm
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+/meadow/*.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+/meadow/*.webp
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800

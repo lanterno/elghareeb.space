@@ -1,11 +1,12 @@
 /**
- * Dates that must stay right between builds. A page renders each with the build day's value and
- * a `data-live-*` attribute saying how to recount it; the Worker in front of the site
- * (worker/live.ts) recounts them on every request, so a quiet month never leaves a stale number
- * and a conference drops off the day after it ends. Without the Worker (a local preview) the
- * build day's values stand.
+ * What must stay right between builds: the dates, and the meadow's still of the hour. A page
+ * renders each with the build day's value and a `data-live-*` attribute saying how to recount it;
+ * the Worker in front of the site (worker/live.ts) recounts them on every request, so a quiet
+ * month never leaves a stale number and a conference drops off the day after it ends. Without the
+ * Worker (a local preview) the build day's values stand.
  */
 import { type CalendarPoint, type IsoDate, isoToday, yearsSince } from "./dates";
+import { type Light, lightOf, seasonOf } from "./daylight";
 import { formatDuration } from "./period";
 
 /** The attributes a page may render; `live` below spells each one */
@@ -13,6 +14,7 @@ export type LiveAttribute =
   | "data-live-during"
   | "data-live-duration"
   | "data-live-outside"
+  | "data-live-still"
   | "data-live-until"
   | "data-live-year"
   | "data-live-years";
@@ -34,6 +36,8 @@ export const live = {
   outside: (first: IsoDate, last: IsoDate): Record<string, string> => ({
     "data-live-outside": `${first}/${last}`,
   }),
+  /** An image of the meadow as it is now, in its season and its light; the plain still's address */
+  still: (plain: string): Record<string, string> => ({ "data-live-still": plain }),
 };
 
 export const liveTextAttributes = [
@@ -46,6 +50,11 @@ export const liveShowAttributes = [
   "data-live-during",
   "data-live-outside",
 ] as const;
+
+/** The address an image with `data-live-still` shows at `now`, or in another light then */
+export function liveStill(plain: string, now: Date, light: Light = lightOf(now)): string {
+  return plain.replace("still.webp", `still-${seasonOf(now)}-${light}.webp`);
+}
 
 /** What an element with one of `liveTextAttributes` says on `today` */
 export function liveText(

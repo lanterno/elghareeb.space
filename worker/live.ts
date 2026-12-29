@@ -1,11 +1,12 @@
 /**
  * Recounts the dates a page marked `data-live-*` (src/platform/kernel/live.ts says which) for the
- * day of the request, streaming the HTML through unchanged otherwise. The arithmetic is the
- * kernel's own, so the Worker and the build count the same way.
+ * day of the request, and the meadow's still for its minute, streaming the HTML through unchanged
+ * otherwise. The arithmetic is the kernel's own, so the Worker and the build count the same way.
  */
 import {
   liveShowAttributes,
   liveShown,
+  liveStill,
   liveText,
   liveTextAttributes,
 } from "../src/platform/kernel/live";
@@ -35,5 +36,17 @@ export function recounted(response: Response, today: Date = new Date()): Respons
       },
     });
   }
-  return rewriter.transform(response);
+  rewriter.on("[data-live-still]", {
+    element(el) {
+      el.setAttribute("src", liveStill(el.getAttribute("data-live-still") ?? "", today));
+    },
+  });
+  const drawn = rewriter.transform(response);
+  // An answer with no body (a HEAD, a 304) comes back as it went in, and its headers may not be
+  // changed: so they are copied first
+  const page = new Response(drawn.body, drawn);
+  // The built file's tag would tell a returning browser that nothing has changed, and it would
+  // show the dates and the light of its last visit
+  page.headers.delete("etag");
+  return page;
 }

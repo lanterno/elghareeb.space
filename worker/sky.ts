@@ -1,39 +1,29 @@
 /**
- * `GET /api/sky`: the weather right now over Chavannes-près-Renens and the day's sunrise and
- * sunset there, for the meadow page to draw over its painting. One reading from Open-Meteo's MeteoSwiss model (no key, no visitor data
- * sent), shaped down to what the scene needs and kept at the edge for twenty minutes, so the
- * upstream is asked a few times an hour however many people are watching. When it cannot be
- * read the answer is `204` and the page keeps the painting's own fair afternoon.
+ * `GET /api/sky`: the weather right now over Chavannes-près-Renens, for the meadow page to draw in
+ * its scene. One reading of MeteoSwiss's model, twenty minutes old at most (`reading.ts`). When it
+ * cannot be read the answer is `204` and the page keeps a fair sky.
  */
-
-/** Town level, as the site already says where I live */
-const place = { latitude: 46.53, longitude: 6.57, name: "Chavannes-près-Renens" };
-
-const source =
-  "https://api.open-meteo.com/v1/forecast?" +
-  `latitude=${String(place.latitude)}&longitude=${String(place.longitude)}` +
-  "&models=meteoswiss_icon_ch1&timezone=Europe%2FZurich" +
-  "&current=temperature_2m,weather_code,wind_speed_10m" +
-  "&daily=sunrise,sunset&forecast_days=2&timeformat=unixtime";
-
-const keptSeconds = 1200;
+import { forecast, isNumber, place, readingResponse, type ReadingRuntime, veil } from "./reading";
 
 export type SkyScene = "clear" | "cloudy" | "fog" | "rain" | "snow" | "storm";
 
+/** As the scene is told it (`weather` in public/meadow/piece.js), and the words for the page */
 export interface Sky {
-  /** Which set of layers the scene draws */
   scene: SkyScene;
-  /** How hard it rains or snows, 0 to 1; 0 when it does neither */
+  /**
+   * How hard it rains or snows, 0 to 1, or how much of a cloudy sky the clouds cover. 0 for a
+   * cloudy one says that nobody knows how much, and the scene covers half.
+   */
   intensity: number;
   /** In plain words, for the line under the painting */
   label: string;
   place: string;
-  /** Sunrise and sunset, today and tomorrow, in seconds since the epoch; empty when not read */
-  sun: [rise: number, set: number][];
   /** Degrees Celsius, rounded */
   temp: number;
   /** A multiplier for slant and drift: 1 when still, 3.5 at 40 km/h and above */
   wind: number;
+  /** Where the wind blows from, in degrees: 0 the north, 90 the east; null when not read */
+  wind_from: number | null;
 }
 
 /** WMO weather codes, as Open-Meteo reports them: [scene, words, intensity] */
@@ -68,71 +58,58 @@ const wmo: Record<number, readonly [SkyScene, string, number]> = {
   99: ["storm", "a thunderstorm with hail", 1],
 };
 
-/** The `daily` block's sunrises and sunsets, paired by day; anything malformed is left out */
-function sunDays(daily: unknown): [number, number][] {
-  if (typeof daily !== "object" || daily === null) return [];
-  const { sunrise, sunset } = daily as Record<string, unknown>;
-  if (!Array.isArray(sunrise) || !Array.isArray(sunset)) return [];
-  const days: [number, number][] = [];
-  sunrise.forEach((rise: unknown, i) => {
-    const set: unknown = sunset[i];
-    if (typeof rise === "number" && typeof set === "number" && rise < set) days.push([rise, set]);
-  });
-  return days;
+/**
+ * How cloudy it looks, 0 to 1: what is thin and high counts for half. Never quite 0, for that is
+ * the scene's word for not knowing, and so the answer when it was not read.
+ */
+function cover(current: Record<string, unknown>): number {
+  const all = current["cloud_cover"];
+  if (!isNumber(all)) return 0;
+  const thin = veil(
+    current["cloud_cover_low"],
+    current["cloud_cover_mid"],
+    current["cloud_cover_high"]
+  );
+  return Math.max(Math.round(Math.min(all - thin / 2, 100)) / 100, 0.05);
 }
 
 /** Open-Meteo's answer as the scene wants it, or `undefined` when it is not a reading */
 export function shapeSky(raw: unknown): Sky | undefined {
   if (typeof raw !== "object" || raw === null || !("current" in raw)) return undefined;
-  const current = raw.current;
-  if (typeof current !== "object" || current === null) return undefined;
-  const { temperature_2m, weather_code, wind_speed_10m } = current as Record<string, unknown>;
-  if (typeof weather_code !== "number" || typeof temperature_2m !== "number") return undefined;
+  if (typeof raw.current !== "object" || raw.current === null) return undefined;
+  const current = raw.current as Record<string, unknown>;
+  const { temperature_2m, weather_code, wind_speed_10m, wind_direction_10m } = current;
+  if (!isNumber(weather_code) || !isNumber(temperature_2m)) return undefined;
   // An unknown code reads as the nearest known one below it, so a new code degrades gently
   const known = Object.keys(wmo)
     .map(Number)
     .filter((code) => code <= weather_code);
   const entry = wmo[Math.max(0, ...known)];
   if (entry === undefined) return undefined;
-  const kmh = typeof wind_speed_10m === "number" ? wind_speed_10m : 0;
+  const [scene, label, intensity] = entry;
+  const kmh = isNumber(wind_speed_10m) ? wind_speed_10m : 0;
   return {
-    scene: entry[0],
-    intensity: entry[2],
-    label: entry[1],
+    scene,
+    intensity: scene === "cloudy" ? cover(current) : intensity,
+    label,
     place: place.name,
-    sun: sunDays("daily" in raw ? raw.daily : undefined),
     temp: Math.round(temperature_2m),
     wind: Math.round((1 + 2.5 * Math.min(Math.max(kmh - 10, 0) / 30, 1)) * 100) / 100,
+    wind_from: isNumber(wind_direction_10m) ? wind_direction_10m % 360 : null,
   };
 }
 
-/** What the Worker needs from its runtime to keep a reading between requests */
-export interface SkyRuntime {
-  cache: {
-    match(key: string): Promise<Response | undefined>;
-    put(key: string, value: Response): Promise<void>;
-  };
-  fetch(url: string): Promise<Response>;
-}
-
-export async function skyResponse(runtime: SkyRuntime): Promise<Response> {
-  const key = "https://elghareeb.space/api/sky";
-  const kept = await runtime.cache.match(key);
-  if (kept !== undefined) return kept;
-  let sky: Sky | undefined;
-  try {
-    const upstream = await runtime.fetch(source);
-    if (upstream.ok) sky = shapeSky(await upstream.json());
-  } catch {
-    sky = undefined;
-  }
-  if (sky === undefined) return new Response(null, { status: 204 });
-  const response = new Response(JSON.stringify(sky), {
-    headers: {
-      "cache-control": `public, max-age=${String(keptSeconds)}`,
-      "content-type": "application/json; charset=utf-8",
+export const skyResponse = (runtime: ReadingRuntime): Promise<Response> =>
+  readingResponse(runtime, {
+    path: "/api/sky",
+    source: forecast(
+      "models=meteoswiss_icon_ch1&current=temperature_2m,weather_code,wind_speed_10m," +
+        "wind_direction_10m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high"
+    ),
+    keptSeconds: 1200,
+    type: "application/json",
+    shape: (raw) => {
+      const sky = shapeSky(raw);
+      return sky && JSON.stringify(sky);
     },
   });
-  await runtime.cache.put(key, response.clone());
-  return response;
-}
